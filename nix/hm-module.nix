@@ -5,7 +5,8 @@
   ...
 }: let
   cfg = config.programs.onepassword-secrets;
-  isDarwin = isDarwin;
+
+  isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
   isLinux = pkgs.stdenv.hostPlatform.isLinux;
 
   resolveHomeSecretPath = name: secret: let
@@ -206,10 +207,12 @@ in {
       enable = lib.mkOption {
         type = lib.types.bool;
         default = config.systemd.user.enable || config.launchd.enable;
+        defaultText = lib.literalExpression ''
+          config.systemd.user.enable || config.launchd.enable;
+        '';
         description = ''
-          A supervised service runs the retrieval
-          wherever the platform provides one (a systemd user unit on Linux, a
-          launchd agent on Darwin); activation is the fallback when it does not.
+          A service runs the retrieval wherever the platform provides one (a systemd user unit on Linux, a
+          launchd agent on Darwin). Otherwise, it falls back to activation.
         '';
       };
     };
@@ -358,6 +361,13 @@ in {
             '')
             allConfigFiles}
 
+          ${lib.optionalString isDarwin ''
+            # launchd has no RestartPreventExitStatus; exit 0 so KeepAlive does not retry.
+            case "$status" in
+              65 | 75) exit 0 ;;
+            esac
+          ''}
+
           exit "$status"
         '';
       in {
@@ -432,8 +442,7 @@ in {
         systemd.user.services.opnix-secrets = lib.mkIf (isLinux && cfg.service.enable) {
           Unit = {
             Description = "OpNix Secret Management";
-            StartLimitIntervalSec = "1h";
-            StartLimitBurst = 2;
+            StartLimitIntervalSec = 0;
           };
           Service = {
             Type = "oneshot";
@@ -443,7 +452,7 @@ in {
             # Must cover the network wait as well as retrieval.
             TimeoutStartSec = "5min";
             Restart = "on-failure";
-            RestartSec = "15min";
+            RestartSec = "2min";
             RestartPreventExitStatus = "65 75";
           };
           Install.WantedBy = ["default.target"];
@@ -455,6 +464,7 @@ in {
             ProgramArguments = ["${retrieveScript}"];
             RunAtLoad = true;
             KeepAlive.SuccessfulExit = false;
+            ThrottleInterval = 120;
           };
         };
       }
