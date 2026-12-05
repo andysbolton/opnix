@@ -3,20 +3,21 @@
   lib,
   pkgs,
   ...
-}:
-let
+}: let
   cfg = config.programs.onepassword-secrets;
+  isDarwin = isDarwin;
+  isLinux = pkgs.stdenv.hostPlatform.isLinux;
 
-  resolveHomeSecretPath =
-    name: secret:
-    let
-      secretPath = if secret.path != null then secret.path else name;
-      secretPathStr = toString secretPath;
-    in
-    if builtins.substring 0 1 secretPathStr == "/" then
-      secretPathStr
-    else
-      "${config.home.homeDirectory}/${secretPathStr}";
+  resolveHomeSecretPath = name: secret: let
+    secretPath =
+      if secret.path != null
+      then secret.path
+      else name;
+    secretPathStr = toString secretPath;
+  in
+    if builtins.substring 0 1 secretPathStr == "/"
+    then secretPathStr
+    else "${config.home.homeDirectory}/${secretPathStr}";
 
   # Validate that secret keys use proper Nix variable naming (camelCase)
   # Valid: databasePassword, sslCert, myApiKey
@@ -24,22 +25,19 @@ let
   isValidNixVariableName = key: builtins.match "^[a-z][a-zA-Z0-9]*$" key != null;
 
   # Validate all secret keys
-  validateSecretKeys =
-    secrets:
-    let
-      invalidKeys = lib.filter (key: !isValidNixVariableName key) (lib.attrNames secrets);
-    in
-    if invalidKeys != [ ] then
-      throw "Invalid secret key names. OpNix requires camelCase variable names like 'databasePassword', not path-like strings. Invalid keys: ${lib.concatStringsSep ", " invalidKeys}"
-    else
-      secrets;
+  validateSecretKeys = secrets: let
+    invalidKeys = lib.filter (key: !isValidNixVariableName key) (lib.attrNames secrets);
+  in
+    if invalidKeys != []
+    then throw "Invalid secret key names. OpNix requires camelCase variable names like 'databasePassword', not path-like strings. Invalid keys: ${lib.concatStringsSep ", " invalidKeys}"
+    else secrets;
 
   # Create a new pkgs instance with our overlay
   pkgsWithOverlay = import pkgs.path {
     system = pkgs.stdenv.hostPlatform.system;
     overlays = [
       (final: prev: {
-        opnix = import ./package.nix { pkgs = final; };
+        opnix = import ./package.nix {pkgs = final;};
       })
     ];
   };
@@ -81,7 +79,10 @@ let
 
       group = lib.mkOption {
         type = lib.types.str;
-        default = if pkgs.stdenv.hostPlatform.isDarwin then "staff" else "users";
+        default =
+          if isDarwin
+          then "staff"
+          else "users";
         description = "Group that owns the secret file";
       };
 
@@ -93,14 +94,13 @@ let
       };
     };
   };
-in
-{
+in {
   options.programs.onepassword-secrets = {
     enable = lib.mkEnableOption "1Password secrets integration";
 
     configFiles = lib.mkOption {
       type = lib.types.listOf lib.types.path;
-      default = [ ];
+      default = [];
       description = "List of secrets configuration files (GitHub #3)";
       example = [
         ./personal-secrets.json
@@ -124,7 +124,7 @@ in
 
     secrets = lib.mkOption {
       type = lib.types.attrsOf secretType;
-      default = { };
+      default = {};
       description = ''
         Declarative secrets configuration (GitHub #11).
         Keys are secret names, values are secret configurations.
@@ -164,7 +164,10 @@ in
             };
             group = lib.mkOption {
               type = lib.types.str;
-              default = if pkgs.stdenv.isDarwin then "staff" else "users";
+              default =
+                if pkgs.stdenv.isDarwin
+                then "staff"
+                else "users";
             };
             mode = lib.mkOption {
               type = lib.types.str;
@@ -173,7 +176,7 @@ in
           };
         }
       );
-      default = { };
+      default = {};
       description = "Named templates rendered with declarative field secrets at runtime";
     };
 
@@ -191,7 +194,7 @@ in
 
     secretPaths = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
-      default = { };
+      default = {};
       description = ''
         Computed paths for declarative secrets (GitHub #11).
         This is automatically populated and provides declarative references
@@ -215,39 +218,37 @@ in
   config = lib.mkMerge [
     {
       programs.onepassword-secrets.placeholder =
-        if cfg.enable then
+        if cfg.enable
+        then
           lib.mapAttrs (name: _: "<OPNIX:${builtins.hashString "sha256" name}>") (
             lib.filterAttrs (_: secret: secret.kind == "field") (validateSecretKeys cfg.secrets)
           )
-        else
-          { };
+        else {};
       programs.onepassword-secrets.templatePaths =
-        if cfg.enable then
-          lib.mapAttrs (name: template: resolveHomeSecretPath name template) cfg.templates
-        else
-          { };
+        if cfg.enable
+        then lib.mapAttrs (name: template: resolveHomeSecretPath name template) cfg.templates
+        else {};
     }
     # Always define secretPaths to prevent evaluation errors (fixes GitHub issue)
     {
       programs.onepassword-secrets.secretPaths =
-        if cfg.enable && cfg.secrets != { } then
+        if cfg.enable && cfg.secrets != {}
+        then
           lib.mapAttrs (
-            name: secret:
-            let
+            name: secret: let
               secretPath = resolveHomeSecretPath name secret;
             in
-            secretPath
+              secretPath
           ) (validateSecretKeys cfg.secrets)
-        else
-          { };
+        else {};
     }
 
     # Main configuration only when enabled
     (lib.mkIf cfg.enable (
       let
         # Validate configuration
-        hasMultipleConfigs = cfg.configFiles != [ ];
-        hasDeclarativeSecrets = cfg.secrets != { };
+        hasMultipleConfigs = cfg.configFiles != [];
+        hasDeclarativeSecrets = cfg.secrets != {};
 
         # At least one configuration method must be specified
         configCount = lib.length (
@@ -259,32 +260,38 @@ in
 
         # Generate a temporary config file from declarative secrets
         declarativeConfigFile =
-          if hasDeclarativeSecrets then
+          if hasDeclarativeSecrets
+          then
             pkgs.writeText "hm-opnix-declarative-secrets.json" (
               builtins.toJSON {
                 secrets = lib.mapAttrsToList (name: secret: {
                   inherit name;
-                  path = if secret.path != null then secret.path else name;
+                  path =
+                    if secret.path != null
+                    then secret.path
+                    else name;
                   reference = secret.reference;
                   kind = secret.kind;
                   owner = secret.owner;
                   group = secret.group;
                   mode = secret.mode;
                 }) (validateSecretKeys cfg.secrets);
-                templates = lib.mapAttrsToList (name: template: {
-                  inherit name;
-                  path = cfg.templatePaths.${name};
-                  inherit (template)
-                    content
-                    owner
-                    group
-                    mode
-                    ;
-                }) cfg.templates;
+                templates =
+                  lib.mapAttrsToList (name: template: {
+                    inherit name;
+                    path = cfg.templatePaths.${name};
+                    inherit
+                      (template)
+                      content
+                      owner
+                      group
+                      mode
+                      ;
+                  })
+                  cfg.templates;
               }
             )
-          else
-            null;
+          else null;
 
         # Collect all config files
         allConfigFiles = lib.filter (f: f != null) (
@@ -295,16 +302,14 @@ in
         # picks up secrets rotated outside Nix. Non-blocking: the unit may wait
         # on the network, which must not stall the switch.
         triggerServiceCommand =
-          if cfg.service.enabled then
-            "${pkgs.systemd}/bin/systemctl --user restart --no-block opnix-secrets.service"
-          else
-            "/bin/launchctl kickstart -k gui/$(id -u)/org.nix-community.home.opnix-secrets";
+          if isLinux && cfg.service.enable
+          then "${pkgs.systemd}/bin/systemctl --user restart --no-block opnix-secrets.service"
+          else "/bin/launchctl kickstart -k gui/$(id -u)/org.nix-community.home.opnix-secrets";
 
         serviceStatusCommand =
-          if cfg.service.enabled then
-            "systemctl --user status opnix-secrets"
-          else
-            "launchctl print gui/$(id -u)/org.nix-community.home.opnix-secrets";
+          if isDarwin && cfg.service.enable
+          then "systemctl --user status opnix-secrets"
+          else "launchctl print gui/$(id -u)/org.nix-community.home.opnix-secrets";
 
         # User units cannot depend on system units, so poll network-online.target
         # instead. Always exits 0 so retrieval still runs. See containers/podman#22197.
@@ -342,43 +347,46 @@ in
           status=0
 
           ${lib.concatMapStringsSep "\n" (configFile: ''
-            echo "Processing config file: ${configFile}"
-            ${pkgsWithOverlay.opnix}/bin/opnix secret \
-              -token-file ${lib.escapeShellArg cfg.tokenFile} \
-              -config ${configFile} \
-              -output "$HOME" || {
-              status=$?
-              echo "ERROR: Failed to retrieve secrets from ${configFile}" >&2
-            }
-          '') allConfigFiles}
+              echo "Processing config file: ${configFile}"
+              ${pkgsWithOverlay.opnix}/bin/opnix secret \
+                -token-file ${lib.escapeShellArg cfg.tokenFile} \
+                -config ${configFile} \
+                -output "$HOME" || {
+                status=$?
+                echo "ERROR: Failed to retrieve secrets from ${configFile}" >&2
+              }
+            '')
+            allConfigFiles}
 
           exit "$status"
         '';
-      in
-      {
+      in {
         # Validation assertions
-        assertions = [
-          {
-            assertion = configCount > 0;
-            message = "OpNix Home Manager: At least one of configFiles or secrets must be specified";
-          }
-          {
-            assertion = cfg.templates == { } || hasDeclarativeSecrets;
-            message = "OpNix: templates require declarative secrets; configFiles have separate placeholder scopes";
-          }
-        ]
-        ++ (lib.flatten (
-          lib.mapAttrsToList (name: secret: [
+        assertions =
+          [
             {
-              assertion = builtins.match "^[0-7]{3,4}$" secret.mode != null;
-              message = "OpNix secret '${name}': mode '${secret.mode}' is not a valid octal permission (e.g., 0644, 0600)";
+              assertion = configCount > 0;
+              message = "OpNix Home Manager: At least one of configFiles or secrets must be specified";
             }
-          ]) cfg.secrets
-        ))
-        ++ (lib.mapAttrsToList (name: template: {
-          assertion = builtins.match "^(0[0-7]{3}|[0-7]{3})$" template.mode != null;
-          message = "OpNix template mode is not an ordinary octal permission: ${name}: ${template.mode}";
-        }) cfg.templates);
+            {
+              assertion = cfg.templates == {} || hasDeclarativeSecrets;
+              message = "OpNix: templates require declarative secrets; configFiles have separate placeholder scopes";
+            }
+          ]
+          ++ (lib.flatten (
+            lib.mapAttrsToList (name: secret: [
+              {
+                assertion = builtins.match "^[0-7]{3,4}$" secret.mode != null;
+                message = "OpNix secret '${name}': mode '${secret.mode}' is not a valid octal permission (e.g., 0644, 0600)";
+              }
+            ])
+            cfg.secrets
+          ))
+          ++ (lib.mapAttrsToList (name: template: {
+              assertion = builtins.match "^(0[0-7]{3}|[0-7]{3})$" template.mode != null;
+              message = "OpNix template mode is not an ordinary octal permission: ${name}: ${template.mode}";
+            })
+            cfg.templates);
 
         warnings = lib.optional (!cfg.service.enable) ''
           programs.onepassword-secrets.service.enable is deprecated and ignored.
@@ -387,18 +395,16 @@ in
         '';
 
         # Main configuration
-        home.packages = [ pkgsWithOverlay.opnix ];
+        home.packages = [pkgsWithOverlay.opnix];
 
         # Create necessary directories for declarative secrets
-        home.activation.createOpnixDirs = lib.hm.dag.entryBefore [ "checkLinkTargets" ] ''
+        home.activation.createOpnixDirs = lib.hm.dag.entryBefore ["checkLinkTargets"] ''
           # Create parent directories for all declarative secrets
           ${lib.concatMapStringsSep "\n" (
-            name:
-            let
+            name: let
               secret = cfg.secrets.${name};
               secretPath = resolveHomeSecretPath name secret;
-            in
-            ''
+            in ''
               $DRY_RUN_CMD mkdir -p ${lib.escapeShellArg (builtins.dirOf secretPath)}
             ''
           ) (builtins.attrNames cfg.secrets)}
@@ -406,51 +412,47 @@ in
 
         # Must follow reloadSystemd, or the trigger below restarts the old unit.
         home.activation.retrieveOpnixSecrets =
-          lib.hm.dag.entryAfter
-            ([ "createOpnixDirs" ] ++ lib.optional pkgs.stdenv.hostPlatform.isLinux "reloadSystemd")
-            (
-              if cfg.service.enable then
-                ''
-                  $DRY_RUN_CMD ${triggerServiceCommand} || {
-                    echo "WARNING: Could not trigger the opnix-secrets service" >&2
-                    echo "INFO: Check it with: ${serviceStatusCommand}" >&2
-                  }
-                ''
-              else
-                ''
-                  # A retrieval failure must not abort the remaining activation steps.
-                  $DRY_RUN_CMD ${retrieveScript} || {
-                    echo "INFO: Using existing secrets, skipping updates" >&2
-                  }
-                ''
-            );
+          lib.hm.dag.entryAfter (["createOpnixDirs"] ++ lib.optional isLinux "reloadSystemd")
+          (
+            if cfg.service.enable
+            then ''
+              $DRY_RUN_CMD ${triggerServiceCommand} || {
+                echo "WARNING: Could not trigger the opnix-secrets service" >&2
+                echo "INFO: Check it with: ${serviceStatusCommand}" >&2
+              }
+            ''
+            else ''
+              # A retrieval failure must not abort the remaining activation steps.
+              $DRY_RUN_CMD ${retrieveScript} || {
+                echo "INFO: Using existing secrets, skipping updates" >&2
+              }
+            ''
+          );
 
-        systemd.user.services.opnix-secrets =
-          lib.mkIf (pkgs.stdenv.hostPlatform.isLinux && cfg.service.enable)
-            {
-              Unit = {
-                Description = "OpNix Secret Management";
-                StartLimitIntervalSec = "1h";
-                StartLimitBurst = 2;
-              };
-              Service = {
-                Type = "oneshot";
-                RemainAfterExit = true;
-                ExecStartPre = "${waitForNetworkScript}";
-                ExecStart = "${retrieveScript}";
-                # Must cover the network wait as well as retrieval.
-                TimeoutStartSec = "5min";
-                Restart = "on-failure";
-                RestartSec = "15min";
-                RestartPreventExitStatus = "65 75";
-              };
-              Install.WantedBy = [ "default.target" ];
-            };
+        systemd.user.services.opnix-secrets = lib.mkIf (isLinux && cfg.service.enable) {
+          Unit = {
+            Description = "OpNix Secret Management";
+            StartLimitIntervalSec = "1h";
+            StartLimitBurst = 2;
+          };
+          Service = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStartPre = "${waitForNetworkScript}";
+            ExecStart = "${retrieveScript}";
+            # Must cover the network wait as well as retrieval.
+            TimeoutStartSec = "5min";
+            Restart = "on-failure";
+            RestartSec = "15min";
+            RestartPreventExitStatus = "65 75";
+          };
+          Install.WantedBy = ["default.target"];
+        };
 
         launchd.agents.opnix-secrets = {
-          enable = pkgs.stdenv.hostPlatform.isDarwin && cfg.service.enable;
+          enable = isDarwin && cfg.service.enable;
           config = {
-            ProgramArguments = [ "${retrieveScript}" ];
+            ProgramArguments = ["${retrieveScript}"];
             RunAtLoad = true;
             KeepAlive.SuccessfulExit = false;
           };
