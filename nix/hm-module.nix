@@ -281,16 +281,15 @@ in {
         ++ (lib.optional hasDeclarativeSecrets declarativeConfigFile)
       );
 
-      # Activation triggers the unit rather than retrieving inline, so a switch
-      # picks up secrets rotated outside Nix. Non-blocking: the unit may wait
-      # on the network, which must not stall the switch.
+      # Restart on every switch to pick up rotated secrets.
+      # --no-block: the unit can wait up to 90s for the network.
       triggerServiceCommand =
         if isLinux && cfg.service.enable
         then "${pkgs.systemd}/bin/systemctl --user restart --no-block opnix-secrets.service"
         else "/bin/launchctl kickstart -k gui/$(id -u)/org.nix-community.home.opnix-secrets";
 
       serviceStatusCommand =
-        if isDarwin && cfg.service.enable
+        if isLinux && cfg.service.enable
         then "systemctl --user status opnix-secrets"
         else "launchctl print gui/$(id -u)/org.nix-community.home.opnix-secrets";
 
@@ -376,12 +375,6 @@ in {
           })
           cfg.templates);
 
-      warnings = lib.optional (!cfg.service.enable) ''
-        programs.onepassword-secrets.service.enable is deprecated and ignored.
-        OpNix uses a supervised service wherever one is available, and falls
-        back to activation otherwise.
-      '';
-
       # Main configuration
       home.packages = [pkgsWithOverlay.opnix];
 
@@ -392,7 +385,7 @@ in {
           secret = cfg.secrets.${name};
           secretPath = resolveHomeSecretPath name secret;
         in ''
-          $DRY_RUN_CMD mkdir -p ${lib.escapeShellArg (builtins.dirOf secretPath)}
+          run mkdir -p ${lib.escapeShellArg (builtins.dirOf secretPath)}
         '') (builtins.attrNames cfg.secrets)}
       '';
 
@@ -402,14 +395,14 @@ in {
         (
           if cfg.service.enable
           then ''
-            $DRY_RUN_CMD ${triggerServiceCommand} || {
-              echo "WARNING: Could not trigger the opnix-secrets service" >&2
-              echo "INFO: Check it with: ${serviceStatusCommand}" >&2
+            run ${triggerServiceCommand} || {
+              warnEcho "Could not trigger the opnix-secrets service" >&2
+              notEcho "Check it with: ${serviceStatusCommand}" >&2
             }
           ''
           else ''
             # A retrieval failure must not abort the remaining activation steps.
-            $DRY_RUN_CMD ${retrieveScript} || {
+            run ${retrieveScript} || {
               echo "INFO: Using existing secrets, skipping updates" >&2
             }
           ''
