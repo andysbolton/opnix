@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Features
+
+- Home Manager: retrieve secrets in a systemd user unit (Linux) or launchd agent (Darwin), as the NixOS and nix-darwin modules do. Secrets now arrive shortly after `home-manager switch`, not during it: order dependent user units after `opnix-secrets.service`. Set `programs.onepassword-secrets.service.enable = false` to retrieve during activation instead.
+
+### Bug fixes
+
+- Home Manager: a failed retrieval during activation no longer stops the remaining activation steps.
+
 ## [0.12.0] - 2026-11-21
 
 ### Features

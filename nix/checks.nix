@@ -217,7 +217,7 @@ in {
         any(.secrets[]; .name == "defaultSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
         any(.secrets[]; .name == "fileSecret" and .kind == "file") and
         any(.templates[]; .name == "appConfig" and .path == "/home/opnix-test/.config/app.conf" and .content == ("password=" + $marker) and .owner == "opnix-test" and .group == "${
-        if pkgs.stdenv.isDarwin
+        if pkgs.stdenv.hostPlatform.isDarwin
         then "staff"
         else "users"
       }" and .mode == "0600")
@@ -234,7 +234,7 @@ in {
         execStart = unit.Service.ExecStart;
         activationScript = hmServiceConfig.home.activation.retrieveOpnixSecrets;
         preventExitStatus = unit.Service.RestartPreventExitStatus;
-        startLimitBurst = unit.Unit.StartLimitBurst;
+        startLimitInterval = unit.Unit.StartLimitIntervalSec;
       } ''
         config_file=$(grep -o '/nix/store/[^ ]*-hm-opnix-declarative-secrets.json' "$execStart" | head -n1)
         grep -Fq '"kind":"field"' "$config_file"
@@ -242,7 +242,7 @@ in {
 
         grep -Fq 'exit "$status"' "$execStart"
         test "$preventExitStatus" = "65 75"
-        test "$startLimitBurst" -gt 0
+        test $startLimitInterval = 0
 
         if printf '%s\n' "$activationScript" | grep -q 'opnix-retrieve-secrets'; then
           echo "activation still retrieves secrets while the service is enabled" >&2

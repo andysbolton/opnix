@@ -160,7 +160,7 @@ in {
           group = lib.mkOption {
             type = lib.types.str;
             default =
-              if pkgs.stdenv.isDarwin
+              if isDarwin
               then "staff"
               else "users";
           };
@@ -201,11 +201,13 @@ in {
         type = lib.types.bool;
         default = config.systemd.user.enable || config.launchd.enable;
         defaultText = lib.literalExpression ''
-          config.systemd.user.enable || config.launchd.enable;
+          config.systemd.user.enable || config.launchd.enable
         '';
         description = ''
           A service runs the retrieval wherever the platform provides one (a systemd user unit on Linux, a
-          launchd agent on Darwin). Otherwise, it falls back to activation.
+          launchd agent on Darwin). If neither of those are enabled, or it's explicitly set to false, it will run an activation script.
+
+          If enabled, secrets will arrive after activation, so any dependent units should order after opnix-secrets.service.
         '';
       };
     };
@@ -397,13 +399,13 @@ in {
           then ''
             run ${triggerServiceCommand} || {
               warnEcho "Could not trigger the opnix-secrets service" >&2
-              notEcho "Check it with: ${serviceStatusCommand}" >&2
+              noteEcho "Check it with: ${serviceStatusCommand}" >&2
             }
           ''
           else ''
             # A retrieval failure must not abort the remaining activation steps.
             run ${retrieveScript} || {
-              echo "INFO: Using existing secrets, skipping updates" >&2
+              noteEcho "Using existing secrets, skipping updates" >&2
             }
           ''
         );
